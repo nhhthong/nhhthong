@@ -21,8 +21,21 @@ const SHELLS = {
   glacier: { body: ['#c4eafb', '#7cc3ea', '#3c8cc4'], rim: ['#eefaff', '#a5d8f2'], edge: '#235f8c', well: '#2f76a8', button: ['#ffffff', '#b9d9ea'], ink: '#0f3e60', glyph: '#2f76a8' },
   fuchsia: { body: ['#fb8fc0', '#e04c93', '#a32367'], rim: ['#ffdcec', '#f0a3c8'], edge: '#74154a', well: '#8a1d58', button: ['#fff4f9', '#efb7d2'], ink: '#ffe6f1', glyph: '#c5317b' },
   orange: { body: ['#ffc877', '#f79632', '#c4620b'], rim: ['#fff0d8', '#f7c88b'], edge: '#7f3d03', well: '#96500d', button: ['#fff8ee', '#eec99b'], ink: '#4f2700', glyph: '#b5590b' },
+  red: { body: ['#ff8f86', '#dd3f3a', '#971d1f'], rim: ['#ffe0dc', '#f2a8a2'], edge: '#661012', well: '#7d1618', button: ['#fff5f4', '#efc0bc'], ink: '#ffe9e7', glyph: '#b92a2a' },
+  yellow: { body: ['#ffee9c', '#f8cc33', '#cc930a'], rim: ['#fffbe3', '#f8e194'], edge: '#805a00', well: '#97700a', button: ['#fffdf3', '#eedb9f'], ink: '#4d3700', glyph: '#94690a' },
+  green: { body: ['#b0e596', '#5fb54c', '#2c7a30'], rim: ['#ecfbe5', '#b0dea2'], edge: '#17501c', well: '#1f6026', button: ['#f8fff5', '#c4e2ba'], ink: '#f0fbec', glyph: '#2b7430' },
+  blue: { body: ['#86b7ff', '#3a78e0', '#1c469c'], rim: ['#e0ecff', '#a3c3f5'], edge: '#102e6b', well: '#17397f', button: ['#f5f9ff', '#bcd0f0'], ink: '#e6efff', glyph: '#2a60c0' },
+  sand: { body: ['#ecd9b4', '#c6a877', '#8e6f42'], rim: ['#fbf4e4', '#e0cba4'], edge: '#574122', well: '#6b512c', button: ['#fffaf0', '#e0cfae'], ink: '#3d2d14', glyph: '#7a5c31' },
+  graphite: { body: ['#a0a8b4', '#6b7481', '#444b55'], rim: ['#d3d9e0', '#959eaa'], edge: '#b5bdc7', well: '#262b32', button: ['#3f464f', '#1d2126'], ink: '#f0f3f6', glyph: '#d5dbe2' },
 };
-const THEMES = { light: 'black', dark: 'arctic' };
+// The shell follows the Pokémon's first type. A black console would disappear on
+// GitHub's dark theme, so graphite takes its place there.
+const TYPE_SHELLS = {
+  normal: 'arctic', steel: 'arctic', dark: 'black', fire: 'orange', fighting: 'red', electric: 'yellow',
+  grass: 'green', bug: 'green', water: 'blue', ice: 'glacier', flying: 'glacier', psychic: 'fuchsia', fairy: 'fuchsia',
+  poison: 'indigo', ghost: 'indigo', dragon: 'indigo', ground: 'sand', rock: 'sand',
+};
+const THEMES = { light: (shell) => shell, dark: (shell) => (shell === 'black' ? 'graphite' : shell) };
 const TYPE_COLORS = {
   normal: '#9fa19f', fighting: '#ff8000', flying: '#81b9ef', poison: '#a55bd6', ground: '#b5793c', rock: '#afa981',
   bug: '#91a119', ghost: '#8a5a8a', steel: '#60a1b8', fire: '#e8453c', water: '#2980ef', grass: '#3fa129',
@@ -363,8 +376,9 @@ const mon = {
   art: toAscii(decodePng(await get(`${SPRITES}/${id}.png`))),
 };
 await mkdir(outDir, { recursive: true });
-for (const [name, shell] of Object.entries(THEMES)) {
+const shell = TYPE_SHELLS[mon.types[0]] ?? 'arctic';
+for (const [name, pick] of Object.entries(THEMES)) {
   const file = join(outDir, `pokemon-gba-${name}.svg`);
-  await writeFile(file, render(SHELLS[forcedShell ?? shell], label, mon));
-  console.log(`wrote ${file} (#${mon.id} ${mon.name})`);
+  await writeFile(file, render(SHELLS[forcedShell ?? pick(shell)], label, mon));
+  console.log(`wrote ${file} (#${mon.id} ${mon.name}, ${forcedShell ?? pick(shell)})`);
 }
