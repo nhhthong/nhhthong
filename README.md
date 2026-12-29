@@ -11,9 +11,9 @@ I'm Thong, a software engineer.
 ![Claude Code](https://img.shields.io/badge/Claude_Code-D97757?style=for-the-badge&logo=claude&logoColor=white)
 ![Codex](https://img.shields.io/badge/Codex-000000?style=for-the-badge&logoColor=white)
 
-### Contribution Activity
+### Pokémon of the Day
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nhhthong/nhhthong/output/contribution-train-dark.svg">
-  <img alt="My GitHub contributions in the last year, collected by an animated train" src="https://raw.githubusercontent.com/nhhthong/nhhthong/output/contribution-train-light.svg">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/nhhthong/nhhthong/output/pokemon-gba-dark.svg">
+  <img alt="Today's Pokémon, drawn in ASCII on a handheld console" src="https://raw.githubusercontent.com/nhhthong/nhhthong/output/pokemon-gba-light.svg">
 </picture>
