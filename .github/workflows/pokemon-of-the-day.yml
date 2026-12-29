@@ -21,7 +21,7 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       - name: Generate SVGs
         run: node pokemon-gba/generate.mjs "$GITHUB_REPOSITORY_OWNER advance" "$RUNNER_TEMP/dist"
