@@ -1,7 +1,9 @@
 // Draws a handheld console whose screen shows the Pokémon of the day as ASCII art.
 // Data and sprites come from the PokeAPI repositories on GitHub; no token needed.
 //
-//   node generate.mjs <label> <outDir> [pokemonId]
+//   node generate.mjs <label> <outDir> [pokemonId] [shell]
+//
+// The console outline is adapted from tierdom-app (MIT), see THIRD_PARTY.md.
 import { inflateSync } from 'node:zlib';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -10,10 +12,17 @@ const CSV = 'https://raw.githubusercontent.com/PokeAPI/pokeapi/master/data/v2/cs
 const SPRITES = 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork';
 const TIME_ZONE = 'Asia/Ho_Chi_Minh'; // decides when "today" starts
 
-const THEMES = {
-  light: { shell: ['#444a53', '#1c1f24'], edge: '#0d0f12', shoulder: '#5b626c', recess: '#121417', button: ['#7b838e', '#565d67'], ink: '#d5dae0', glyph: '#f0f2f5' },
-  dark: { shell: ['#ffffff', '#d3d9e0'], edge: '#a9b2bc', shoulder: '#b4bcc6', recess: '#aeb7c1', button: ['#8d96a1', '#69717c'], ink: '#59636e', glyph: '#eef1f4' },
+// Shell colours: top/middle/bottom of the body, translucent rim, outline, button wells,
+// buttons (light/dark side), printed text and the letters on the buttons.
+const SHELLS = {
+  arctic: { body: ['#ffffff', '#eceff3', '#c3cad3'], rim: ['#dfe5ec', '#a3adb9'], edge: '#8f99a5', well: '#b3bcc7', button: ['#a9b2bd', '#69727e'], ink: '#59636e', glyph: '#ffffff' },
+  black: { body: ['#565d68', '#31363e', '#17191d'], rim: ['#8b949f', '#4a515b'], edge: '#08090b', well: '#0f1114', button: ['#8a929d', '#4c535d'], ink: '#ccd3da', glyph: '#ffffff' },
+  indigo: { body: ['#8379dc', '#6156b8', '#3f3587'], rim: ['#dcd7fa', '#a59dd8'], edge: '#2c2463', well: '#352c74', button: ['#f1effb', '#b5aedb'], ink: '#e4e0fa', glyph: '#5a4fb0' },
+  glacier: { body: ['#c4eafb', '#7cc3ea', '#3c8cc4'], rim: ['#eefaff', '#a5d8f2'], edge: '#235f8c', well: '#2f76a8', button: ['#ffffff', '#b9d9ea'], ink: '#0f3e60', glyph: '#2f76a8' },
+  fuchsia: { body: ['#fb8fc0', '#e04c93', '#a32367'], rim: ['#ffdcec', '#f0a3c8'], edge: '#74154a', well: '#8a1d58', button: ['#fff4f9', '#efb7d2'], ink: '#ffe6f1', glyph: '#c5317b' },
+  orange: { body: ['#ffc877', '#f79632', '#c4620b'], rim: ['#fff0d8', '#f7c88b'], edge: '#7f3d03', well: '#96500d', button: ['#fff8ee', '#eec99b'], ink: '#4f2700', glyph: '#b5590b' },
 };
+const THEMES = { light: 'black', dark: 'arctic' };
 const TYPE_COLORS = {
   normal: '#9fa19f', fighting: '#ff8000', flying: '#81b9ef', poison: '#a55bd6', ground: '#b5793c', rock: '#afa981',
   bug: '#91a119', ghost: '#8a5a8a', steel: '#60a1b8', fire: '#e8453c', water: '#2980ef', grass: '#3fa129',
@@ -228,16 +237,58 @@ function artMarkup({ cells }) {
   return `<g transform="translate(${n2(left)} ${n2(top)}) scale(${COL_W / 10})">\n${lines.join('\n')}\n</g>`;
 }
 
-function render(theme, label, mon) {
-  // The body is symmetric: describe the left half once and mirror it.
-  const half = [[235, 12, 212, 12, 200, 34, 158, 46], [112, 58, 66, 58, 48, 68], [28, 80, 24, 110, 20, 140], [12, 200, 6, 260, 6, 312], [6, 374, 40, 402, 92, 416], [150, 430, 190, 454, 246, 464], [300, 472, 360, 474, 423, 474]];
-  const mirror = (p) => p.map((v, i) => (i % 2 ? v : W - v));
-  const pts = half.flat();
-  const rev = [];
-  const m = mirror(pts);
-  for (let i = m.length - 2; i >= 0; i -= 2) rev.push(m[i], m[i + 1]);
-  const body = `M${pts.slice(0, 2)}C${pts.slice(2).join(' ')}C${rev.slice(2, -2).join(' ')} ${rev.slice(-2).join(' ')}z`.replace(/,/g, ' ');
+/** Everything around the screen: body, bezel, buttons and speaker. */
+function consoleMarkup(shell, label) {
+  // The outline is symmetric: describe the left half once and mirror it around x = 101.5.
+  const half = [101.5, 0.5, 90, 0.5, 70, 0.5, 55.4, 0.5, 50.9, 0.5, 49.9, 1, 47.4, 2, 44.9, 3.5, 38.9, 7, 33.9, 8.5, 26.9, 10.6, 18.9, 12.5, 16.4, 13, 13.9, 13.5, 12.6, 13.5, 10.9, 14.5, 9.2, 15.9, 8.7, 16.8, 8.4, 18.5, 6.9, 30.5, 5.8, 37.4, 3.9, 51.5, 3.1, 57, 1.9, 78, 2.9, 83, 3.8, 87.5, 4.4, 89, 6.4, 91.5, 9.4, 94.5, 11.4, 96.1, 14.9, 97.5, 22.2, 99, 28.9, 100.5, 33.9, 102, 38.4, 103, 43.9, 105.3, 47.4, 107, 53, 110, 77.9, 113.5, 101.5, 113.5];
+  const back = [];
+  for (let i = half.length - 4; i >= 0; i -= 2) back.push(n2(203 - half[i]), half[i + 1]);
+  const body = `M101.5 .5C${half.slice(2).join(' ')} ${back.join(' ')}z`;
+  const rim = '<path d="M46 3C34.9 4.5 18.3 6.6 16.4 7 13.9 7.5 12.2 8.8 10.4 10.5 8.1 12.8 6.7 14.9 6.9 17.5L5.4 23.5C3.9 35 3 43 2.4 48.5 .9 62 -.1 70 .9 84 .9 85.5 6.4 95.5 10.4 97.500L20 98 46 20z" fill="url(#rim)" stroke="url(#edge)" stroke-width=".35"/>';
+  const place = 'translate(1.8 6) scale(4.15)';
 
+  const button = (cx, cy, text, cls) => `<circle cx="${cx}" cy="${cy}" r="28" fill="${shell.well}"/><circle cx="${cx}" cy="${cy + 1.5}" r="28" fill="none" stroke="#fff" stroke-opacity=".28"/>
+<g class="${cls}"><circle cx="${cx}" cy="${cy + 2.5}" r="23.5" fill="#000" opacity=".3"/><circle cx="${cx}" cy="${cy}" r="23.5" fill="url(#btn)"/><circle cx="${cx}" cy="${cy}" r="18.5" fill="url(#dish)"/><circle cx="${cx}" cy="${cy}" r="22.7" fill="none" stroke="#fff" stroke-opacity=".4"/>
+<text x="${cx}" y="${cy + 6.5}" text-anchor="middle" font-size="19" font-weight="700" fill="${shell.glyph}">${text}</text></g>`;
+  const pill = (py, text) => `<g transform="rotate(14 95 ${py})"><rect x="56" y="${py - 9.5}" width="80" height="19" rx="9.5" fill="${shell.well}"/><text x="87" y="${py + 3.2}" text-anchor="middle" font-size="9" font-weight="700" letter-spacing="1" fill="#fff" fill-opacity=".85">${text}</text><circle cx="126" cy="${py + 1}" r="7.8" fill="#000" opacity=".3"/><circle cx="126" cy="${py}" r="7.8" fill="url(#btn)"/><circle cx="126" cy="${py}" r="7.2" fill="none" stroke="#fff" stroke-opacity=".4"/></g>`;
+  const cross = (r, a, k) => `M${-a + k} ${-r}H${a - k}Q${a} ${-r} ${a} ${-r + k}V${-a}H${r - k}Q${r} ${-a} ${r} ${-a + k}V${a - k}Q${r} ${a} ${r - k} ${a}H${a}V${r - k}Q${a} ${r} ${a - k} ${r}H${-a + k}Q${-a} ${r} ${-a} ${r - k}V${a}H${-r + k}Q${-r} ${a} ${-r} ${a - k}V${-a + k}Q${-r} ${-a} ${-r + k} ${-a}H${-a}V${-r + k}Q${-a} ${-r} ${-a + k} ${-r}z`;
+  const slots = [0, 1, 2, 3, 4].map((i) => `M${712 + i * 2} ${304 + i * 17}l84 -21`).join('');
+  const bezel = 'M188 38H658Q677 38 678 57L684 374Q684 412 648 421Q423 455 198 421Q162 412 162 374L168 57Q169 38 188 38z';
+
+  const stops = (list) => list.map((c, i) => `<stop offset="${n2(i / (list.length - 1))}" stop-color="${c}"/>`).join('');
+  const defs = `<linearGradient id="shell" x2="0" y2="1">${stops(shell.body)}</linearGradient>
+<linearGradient id="rim" x2="0" y2="1">${stops(shell.rim)}</linearGradient>
+<linearGradient id="edge" x2="0" y2="1"><stop stop-color="${shell.edge}" stop-opacity=".55"/><stop offset="1" stop-color="${shell.edge}"/></linearGradient>
+<linearGradient id="btn" x1="0" y1="0" x2=".35" y2="1">${stops(shell.button)}</linearGradient>
+<linearGradient id="dish" x1=".35" y1="1" x2="0" y2="0"><stop stop-color="${shell.button[0]}" stop-opacity=".85"/><stop offset="1" stop-color="${shell.button[1]}" stop-opacity=".55"/></linearGradient>
+<linearGradient id="shine" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".75"/><stop offset=".25" stop-color="#fff" stop-opacity=".12"/><stop offset=".7" stop-color="#fff" stop-opacity="0"/><stop offset="1" stop-color="#000" stop-opacity=".18"/></linearGradient>
+<radialGradient id="grip" cx=".5" cy=".3" r=".75"><stop stop-color="#fff" stop-opacity=".3"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+<linearGradient id="glass" x2="1" y2="1"><stop stop-color="#30353d"/><stop offset=".45" stop-color="#14171b"/><stop offset="1" stop-color="#07080a"/></linearGradient>
+<linearGradient id="lens" x2="0" y2="1"><stop stop-color="#fff" stop-opacity=".28"/><stop offset=".5" stop-color="#fff" stop-opacity=".05"/><stop offset="1" stop-color="#fff" stop-opacity=".12"/></linearGradient>
+<clipPath id="lensclip"><path d="${bezel}"/></clipPath>
+<clipPath id="bodyclip"><path d="${body}"/></clipPath>`;
+
+  const frame = `<g transform="${place}">${rim}<g transform="translate(203 0) scale(-1 1)">${rim}</g>
+<path d="${body}" fill="url(#shell)" stroke="url(#edge)" stroke-width=".4"/>
+<g clip-path="url(#bodyclip)"><ellipse cx="22" cy="42" rx="26" ry="38" fill="url(#grip)"/><ellipse cx="181" cy="42" rx="26" ry="38" fill="url(#grip)"/>
+<path d="${body}" fill="none" stroke="url(#shine)" stroke-width="2.2"/></g></g>
+<path d="${bezel}" fill="${shell.edge}" opacity=".35" transform="translate(0 2.5)"/>
+<path d="${bezel}" fill="url(#glass)" stroke="#000" stroke-width="1.5"/>
+<g clip-path="url(#lensclip)"><path d="M150 30H330L150 330zM372 30H410L170 440H132z" fill="#fff" opacity=".045"/><path d="${bezel}" fill="none" stroke="url(#lens)" stroke-width="3.5"/></g>
+<text x="${W / 2}" y="409" text-anchor="middle" font-size="17" font-weight="700" letter-spacing="5" fill="#d5dbe2">${esc(label.toUpperCase())}</text>`;
+
+  const controls = `<g transform="translate(97 186)"><path d="${cross(54, 21, 6)}" fill="${shell.well}"/><path d="${cross(54, 21, 6)}" fill="none" stroke="#fff" stroke-opacity=".28" transform="translate(0 1.5)"/>
+<path d="${cross(48.5, 15.5, 4)}" fill="#000" opacity=".3" transform="translate(0 2.5)"/><path d="${cross(48.5, 15.5, 4)}" fill="url(#btn)"/><path d="${cross(47.7, 14.7, 3.5)}" fill="none" stroke="#fff" stroke-opacity=".4"/>
+<circle r="9" fill="url(#dish)"/><path d="M0 -41l6 9h-12zM0 41l6-9h-12zM-41 0l9-6v12zM41 0l-9-6v12z" fill="${shell.glyph}" opacity=".75"/></g>
+${button(724, 210, 'B', '')}${button(787, 176, 'A', 'press')}
+${pill(296, 'START')}${pill(340, 'SELECT')}
+<circle cx="752" cy="100" r="6.5" fill="${shell.well}"/><circle class="led" cx="752" cy="100" r="4.5" fill="#3fdc5a"/><text x="752" y="120" text-anchor="middle" font-size="8" font-weight="700" letter-spacing="1" fill="${shell.ink}">POWER</text>
+<path d="${slots}" stroke="#fff" stroke-opacity=".3" stroke-width="6.5" stroke-linecap="round" transform="translate(0 1.5)"/><path d="${slots}" stroke="${shell.well}" stroke-width="6.5" stroke-linecap="round"/>`;
+  return { defs, frame, controls };
+}
+
+function render(shell, label, mon) {
+  const { defs, frame, controls } = consoleMarkup(shell, label);
   const { x, y, w, h } = SCREEN;
   const name = mon.name.toUpperCase();
   const message = `A wild ${name} appeared!`;
@@ -246,9 +297,6 @@ function render(theme, label, mon) {
     return `<rect x="${cx}" y="${y + 9}" width="58" height="15" rx="7.5" fill="${TYPE_COLORS[t] ?? '#888'}"/><text x="${cx + 29}" y="${y + 20}" text-anchor="middle" fill="#fff" font-size="9.5" font-weight="700">${t.toUpperCase()}</text>`;
   }).join('');
   const boxY = y + h - 34;
-  const pill = (py, text) => `<g transform="rotate(14 110 ${py})"><rect x="72" y="${py - 9}" width="76" height="18" rx="9" fill="${theme.recess}"/><circle cx="139" cy="${py}" r="8" fill="url(#btn)"/></g><text x="96" y="${py + 25}" text-anchor="middle" font-size="9" font-weight="700" letter-spacing="1" fill="${theme.ink}">${text}</text>`;
-  const button = (cx, cy, text, cls) => `<circle cx="${cx}" cy="${cy}" r="27.5" fill="${theme.recess}"/><g class="${cls}"><circle cx="${cx}" cy="${cy}" r="23.5" fill="url(#btn)"/><text x="${cx}" y="${cy + 7}" text-anchor="middle" font-size="20" font-weight="700" fill="${theme.glyph}">${text}</text></g>`;
-  const shoulder = `<path d="M38 104C38 62 66 42 112 36L214 22V60L48 96z" fill="${theme.shoulder}" stroke="${theme.edge}"/>`;
 
   const css = `
 text{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"DejaVu Sans Mono",monospace}
@@ -270,18 +318,14 @@ text{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"DejaVu Sans Mono",m
 <style>${css}
 ${paletteCss(mon.art.palette)}</style>
 <defs>
-<linearGradient id="shell" x2="0" y2="1"><stop stop-color="${theme.shell[0]}"/><stop offset="1" stop-color="${theme.shell[1]}"/></linearGradient>
-<linearGradient id="btn" x2="0" y2="1"><stop stop-color="${theme.button[0]}"/><stop offset="1" stop-color="${theme.button[1]}"/></linearGradient>
+${defs}
 <linearGradient id="lcd" x2="0" y2="1"><stop stop-color="#16213a"/><stop offset="1" stop-color="#0b111f"/></linearGradient>
 <pattern id="scan" width="4" height="3" patternUnits="userSpaceOnUse"><path d="M0 .5h4" stroke="#fff" stroke-opacity=".035"/></pattern>
 <clipPath id="screen"><rect x="${x}" y="${y}" width="${w}" height="${h}" rx="3"/></clipPath>
 <clipPath id="msg"><rect x="${x + 18}" y="${boxY}" width="${w - 50}" height="28"/></clipPath>
 </defs>
-${shoulder}<g transform="translate(${W} 0) scale(-1 1)">${shoulder}</g>
-<path d="${body}" fill="url(#shell)" stroke="${theme.edge}" stroke-width="1.5"/>
-<path d="M188 38H658Q677 38 678 57L684 374Q684 412 648 421Q423 455 198 421Q162 412 162 374L168 57Q169 38 188 38z" fill="#15181d" stroke="#000" stroke-width="1.5"/>
+${frame}
 <rect x="${x - 3}" y="${y - 3}" width="${w + 6}" height="${h + 6}" rx="5" fill="#000"/>
-<text x="${W / 2}" y="409" text-anchor="middle" font-size="17" font-weight="700" letter-spacing="5" fill="#c9d1d9">${esc(label.toUpperCase())}</text>
 <g clip-path="url(#screen)">
 <rect x="${x}" y="${y}" width="${w}" height="${h}" fill="url(#lcd)"/>
 <ellipse cx="${x + w / 2}" cy="${y + ART_TOP + ROWS * ROW_H}" rx="140" ry="9" fill="#2a3b60" opacity=".7"/>
@@ -296,28 +340,20 @@ ${chips}
 <path class="next" d="M${x + w - 26} ${boxY + 11}h9l-4.5 6z" fill="#d1383d"/>
 <rect x="${x}" y="${y}" width="${w}" height="${h}" fill="url(#scan)"/>
 </g>
-<g transform="translate(-3 21) scale(.89)">
-<path d="M92 122h36a5 5 0 0 1 5 5v31h31a5 5 0 0 1 5 5v36a5 5 0 0 1-5 5h-31v31a5 5 0 0 1-5 5H92a5 5 0 0 1-5-5v-31H56a5 5 0 0 1-5-5v-36a5 5 0 0 1 5-5h31v-31a5 5 0 0 1 5-5z" fill="${theme.recess}"/>
-<path d="M95 127h30a3 3 0 0 1 3 3v33h33a3 3 0 0 1 3 3v30a3 3 0 0 1-3 3h-33v33a3 3 0 0 1-3 3H95a3 3 0 0 1-3-3v-33H59a3 3 0 0 1-3-3v-30a3 3 0 0 1 3-3h33v-33a3 3 0 0 1 3-3z" fill="url(#btn)"/>
-<circle cx="110" cy="181" r="9" fill="${theme.recess}" opacity=".45"/>
-<path d="M110 134l6 9h-12zM110 228l6-9h-12zM63 181l9-6v12zM157 181l-9-6v12z" fill="${theme.recess}" opacity=".6"/>
-</g>
-${button(724, 206, 'B', '')}${button(787, 172, 'A', 'press')}
-<g transform="translate(-15 0)">${pill(290, 'START')}${pill(342, 'SELECT')}</g>
-<circle class="led" cx="756" cy="108" r="5" fill="#3fdc5a"/><text x="756" y="127" text-anchor="middle" font-size="8" font-weight="700" letter-spacing="1" fill="${theme.ink}">POWER</text>
-<path d="${[0, 1, 2, 3, 4, 5].map((i) => `M${710 + i * 2} ${302 + i * 14}l84 -18`).join('')}" stroke="${theme.recess}" stroke-width="6" stroke-linecap="round"/>
+${controls}
 </svg>
 `;
 }
 
-const [label, outDir = 'dist', forcedId] = process.argv.slice(2);
+const [label, outDir = 'dist', forcedId, forcedShell] = process.argv.slice(2);
 if (!label) {
-  console.error('Usage: node generate.mjs <label> [outDir] [pokemonId]');
+  console.error('Usage: node generate.mjs <label> [outDir] [pokemonId] [shell]');
   process.exit(1);
 }
 const [names, monTypes, types] = (await Promise.all(['pokemon_species_names', 'pokemon_types', 'types'].map((f) => get(`${CSV}/${f}.csv`))))
   .map((b) => b.toString('utf8').trim().split('\n').slice(1).map((l) => l.split(',')));
 const english = new Map(names.filter((r) => r[1] === '9').map((r) => [Number(r[0]), r[2]]));
+if (forcedShell && !SHELLS[forcedShell]) throw new Error(`Unknown shell: ${forcedShell}. Use one of: ${Object.keys(SHELLS).join(', ')}`);
 const id = forcedId ? Number(forcedId) : pokemonOfTheDay(english.size);
 if (!english.has(id)) throw new Error(`Unknown Pokémon id: ${forcedId}`);
 const typeNames = new Map(types.map((r) => [r[0], r[1]]));
@@ -327,8 +363,8 @@ const mon = {
   art: toAscii(decodePng(await get(`${SPRITES}/${id}.png`))),
 };
 await mkdir(outDir, { recursive: true });
-for (const [name, theme] of Object.entries(THEMES)) {
+for (const [name, shell] of Object.entries(THEMES)) {
   const file = join(outDir, `pokemon-gba-${name}.svg`);
-  await writeFile(file, render(theme, label, mon));
+  await writeFile(file, render(SHELLS[forcedShell ?? shell], label, mon));
   console.log(`wrote ${file} (#${mon.id} ${mon.name})`);
 }
