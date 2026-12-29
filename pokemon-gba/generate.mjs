@@ -7,7 +7,7 @@ import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 
 const CSV = 'https://raw.githubusercontent.com/PokeAPI/pokeapi/master/data/v2/csv';
-const SPRITES = 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon';
+const SPRITES = 'https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/other/official-artwork';
 const TIME_ZONE = 'Asia/Ho_Chi_Minh'; // decides when "today" starts
 
 const THEMES = {
@@ -22,9 +22,10 @@ const TYPE_COLORS = {
 
 // Geometry (px): 144.5 x 82 mm console with a 3:2 screen
 const W = 846, H = 486;
-const SCREEN = { x: 218, y: 64, w: 410, h: 273 };
-const ROWS = 40, MAX_COLS = 132, ROW_H = 5, COL_W = 2.5, ART_TOP = 32;
-const RAMP = '.:-=+*oxO#%@';
+const SCREEN = { x: 192, y: 60, w: 462, h: 308 };
+const ROWS = 60, MAX_COLS = 210, ROW_H = 4, COL_W = 2, ART_TOP = 31;
+const RAMP = '.:-=+*oxO#%@', EDGES = '|/-\\';
+const COLORS = 40; // palette size: fewer colours merge into longer runs and a smaller file
 const LOOP = 24;
 
 const n2 = (v) => String(+v.toFixed(2));
@@ -106,48 +107,125 @@ function decodePng(buf) {
   return { w, h, data: out };
 }
 
-/** Samples the trimmed sprite into rows of { char, color } (null = background). */
+const luma = (c) => (0.299 * c[0] + 0.587 * c[1] + 0.114 * c[2]) / 255;
+
+/** Median-cut palette; returns a function mapping a colour to its palette index. */
+function quantize(colors) {
+  const boxes = [colors];
+  const spread = (box, k) => {
+    let lo = 255, hi = 0;
+    for (const c of box) { lo = Math.min(lo, c[k]); hi = Math.max(hi, c[k]); }
+    return hi - lo;
+  };
+  while (boxes.length < COLORS) {
+    let best = 0, at = -1, axis = 0;
+    boxes.forEach((box, i) => [0, 1, 2].forEach((k) => {
+      const score = spread(box, k) * Math.sqrt(box.length);
+      if (score > best) { best = score; at = i; axis = k; }
+    }));
+    if (at < 0) break;
+    const box = boxes[at].sort((a, b) => a[axis] - b[axis]), mid = box.length >> 1;
+    boxes.splice(at, 1, box.slice(0, mid), box.slice(mid));
+  }
+  const palette = boxes.map((box) => [0, 1, 2].map((k) => Math.round(box.reduce((t, c) => t + c[k], 0) / box.length)));
+  const nearest = (c) => {
+    let best = Infinity, at = 0;
+    palette.forEach((p, i) => {
+      const d = (p[0] - c[0]) ** 2 * 0.3 + (p[1] - c[1]) ** 2 * 0.59 + (p[2] - c[2]) ** 2 * 0.11;
+      if (d < best) { best = d; at = i; }
+    });
+    return at;
+  };
+  return { palette, nearest };
+}
+
+/** Turns the artwork into rows of { char, color } cells (null = background). */
 function toAscii({ w, h, data }) {
-  const solid = (x, y) => data[(y * w + x) * 4 + 3] > 127;
   let x0 = w, x1 = -1, y0 = h, y1 = -1;
-  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (solid(x, y)) {
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) if (data[(y * w + x) * 4 + 3] > 127) {
     x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y);
   }
-  if (x1 < 0) throw new Error('Sprite is empty');
+  if (x1 < 0) throw new Error('Artwork is empty');
   const sw = x1 - x0 + 1, sh = y1 - y0 + 1;
   // One character is half as wide as it is tall, hence the factor 2.
   const step = Math.max(sh / ROWS, (2 * sw) / MAX_COLS);
   const rows = Math.round(sh / step), cols = Math.round((2 * sw) / step);
-  return Array.from({ length: rows }, (_, r) => Array.from({ length: cols }, (_, c) => {
-    const x = Math.min(x1, x0 + Math.floor((c + 0.5) * step / 2)), y = Math.min(y1, y0 + Math.floor((r + 0.5) * step));
-    if (!solid(x, y)) return null;
-    const rgb = [...data.subarray((y * w + x) * 4, (y * w + x) * 4 + 3)];
-    const light = (0.299 * rgb[0] + 0.587 * rgb[1] + 0.114 * rgb[2]) / 255;
-    // Outlines are near black: lift them so they stay readable on the dark screen.
-    const lifted = rgb.map((v) => Math.round(70 + v * (185 / 255)));
-    const hex = (c) => '#' + c.map((v) => v.toString(16).padStart(2, '0')).join('');
-    return { char: RAMP[Math.min(RAMP.length - 1, Math.floor(light * RAMP.length))], color: hex(lifted), back: hex(rgb) };
+
+  // Average every source pixel under a cell.
+  const average = (left, top, width, height) => {
+    const sum = [0, 0, 0];
+    let alpha = 0, n = 0;
+    for (let y = Math.max(0, Math.floor(top)); y < Math.min(h, Math.max(top + height, Math.floor(top) + 1)); y++) {
+      for (let x = Math.max(0, Math.floor(left)); x < Math.min(w, Math.max(left + width, Math.floor(left) + 1)); x++) {
+        const i = (y * w + x) * 4, a = data[i + 3] / 255;
+        for (let k = 0; k < 3; k++) sum[k] += data[i + k] * a;
+        alpha += a; n++;
+      }
+    }
+    return { rgb: sum.map((v) => v / (alpha || 1)), alpha: n ? alpha / n : 0 };
+  };
+  const cell = (r, c) => average(x0 + c * step / 2, y0 + r * step, step / 2, step);
+  const grid = Array.from({ length: rows }, (_, r) => Array.from({ length: cols }, (_, c) => cell(r, c)));
+  const at = (r, c) => (grid[r]?.[c]?.alpha > 0.45 ? grid[r][c] : null);
+
+  // Unsharp mask plus a little saturation brings back what averaging softened.
+  const sharp = grid.map((row, r) => row.map((_, c) => {
+    const me = at(r, c);
+    if (!me) return null;
+    const near = [at(r - 1, c), at(r + 1, c), at(r, c - 2), at(r, c + 2)].filter(Boolean);
+    const rgb = me.rgb.map((v, k) => {
+      const blur = near.length ? near.reduce((t, p) => t + p.rgb[k], 0) / near.length : v;
+      return v + (v - blur) * 0.7;
+    });
+    const grey = luma(rgb) * 255;
+    return rgb.map((v) => Math.max(0, Math.min(255, Math.round(grey + (v - grey) * 1.15))));
   }));
+
+  // Luminance of neighbouring cells, used to find the direction of outlines.
+  const tone = (r, c) => { const p = at(r, c); return p ? luma(p.rgb) : -0.25; };
+  const edge = (r, c) => {
+    const gx = (tone(r - 1, c + 1) + 2 * tone(r, c + 1) + tone(r + 1, c + 1) - tone(r - 1, c - 1) - 2 * tone(r, c - 1) - tone(r + 1, c - 1)) * 2;
+    const gy = tone(r + 1, c - 1) + 2 * tone(r + 1, c) + tone(r + 1, c + 1) - tone(r - 1, c - 1) - 2 * tone(r - 1, c) - tone(r - 1, c + 1);
+    if (Math.hypot(gx, gy) < 1.7) return '';
+    // 0 = vertical stroke, then /, -, \\ every 45 degrees.
+    const turn = Math.round(Math.atan2(gy, gx) / (Math.PI / 4));
+    return EDGES[((turn % 4) + 4) % 4];
+  };
+  const { palette, nearest } = quantize(sharp.flat().filter(Boolean));
+  return {
+    palette,
+    cells: sharp.map((row, r) => row.map((rgb, c) => rgb && {
+      color: nearest(rgb),
+      char: edge(r, c) || RAMP[Math.min(RAMP.length - 1, Math.floor(luma(rgb) * RAMP.length))],
+    })),
+  };
 }
 
-function artMarkup(art) {
-  const left = SCREEN.x + (SCREEN.w - art[0].length * COL_W) / 2;
-  const top = SCREEN.y + ART_TOP + (ROWS - art.length) * ROW_H;
-  return art.map((row, r) => {
-    // Every glyph gets its own x, so the drawing does not depend on the viewer's font.
-    // A dim block of the original colour behind the glyphs keeps faces readable.
-    let runs = '', blocks = '', c = 0;
-    const y = top + r * ROW_H;
+const hex = (c) => '#' + c.map((v) => v.toString(16).padStart(2, '0')).join('');
+
+/** Palette as CSS: `.cN` fills blocks; glyphs use a lighter tone so they stand out. */
+const paletteCss = (palette) => palette.map((c, i) =>
+  `.c${i}{fill:${hex(c)}}.g${i}{fill:${hex(c.map((v) => Math.round(76 + v * (179 / 255))))}}`).join('');
+
+function artMarkup({ cells }) {
+  // Drawn on a 10 x 20 unit grid and scaled down: short integer coordinates, and
+  // every glyph has its own x, so the drawing does not depend on the viewer's font.
+  const left = SCREEN.x + (SCREEN.w - cells[0].length * COL_W) / 2;
+  const top = SCREEN.y + ART_TOP + (ROWS - cells.length) * ROW_H;
+  const lines = cells.map((row, r) => {
+    let glyphs = '', blocks = '', c = 0;
     while (c < row.length) {
-      const color = row[c]?.color;
+      const color = row[c]?.color, from = c;
       let text = '';
-      const xs = [], from = c;
-      for (; c < row.length && row[c]?.color === color; c++) if (color) { text += row[c].char; xs.push(n2(left + c * COL_W)); }
-      if (color) blocks += `<path fill="${row[from].back}" d="M${n2(left + from * COL_W)} ${n2(y)}h${n2((c - from) * COL_W)}v${ROW_H}h${n2((from - c) * COL_W)}z"/>`;
-      if (color) runs += `<tspan fill="${color}" x="${xs.join(' ')}">${text}</tspan>`;
+      const xs = [];
+      for (; c < row.length && row[c]?.color === color; c++) if (row[c]) { text += row[c].char; xs.push(c * 10); }
+      if (!text) continue;
+      blocks += `<path class="c${color}" d="M${from * 10} ${r * 20}h${(c - from) * 10}v20H${from * 10}z"/>`;
+      glyphs += `<tspan class="g${color}" x="${xs.join(' ')}">${text}</tspan>`;
     }
-    return runs && `<g class="row" style="animation-delay:${n2(0.8 + r * 0.06)}s"><g opacity=".5" shape-rendering="crispEdges">${blocks}</g><text y="${n2(y + 0.85 * ROW_H)}">${runs}</text></g>`;
-  }).join('\n');
+    return glyphs && `<g class="row" style="animation-delay:${n2(0.8 + r * 0.04)}s"><g opacity=".82" shape-rendering="crispEdges">${blocks}</g><text y="${r * 20 + 16}">${glyphs}</text></g>`;
+  });
+  return `<g transform="translate(${n2(left)} ${n2(top)}) scale(${COL_W / 10})">\n${lines.join('\n')}\n</g>`;
 }
 
 function render(theme, label, mon) {
@@ -169,12 +247,12 @@ function render(theme, label, mon) {
   }).join('');
   const boxY = y + h - 34;
   const pill = (py, text) => `<g transform="rotate(14 110 ${py})"><rect x="72" y="${py - 9}" width="76" height="18" rx="9" fill="${theme.recess}"/><circle cx="139" cy="${py}" r="8" fill="url(#btn)"/></g><text x="96" y="${py + 25}" text-anchor="middle" font-size="9" font-weight="700" letter-spacing="1" fill="${theme.ink}">${text}</text>`;
-  const button = (cx, cy, text, cls) => `<circle cx="${cx}" cy="${cy}" r="30" fill="${theme.recess}"/><g class="${cls}"><circle cx="${cx}" cy="${cy}" r="25.5" fill="url(#btn)"/><text x="${cx}" y="${cy + 7}" text-anchor="middle" font-size="20" font-weight="700" fill="${theme.glyph}">${text}</text></g>`;
+  const button = (cx, cy, text, cls) => `<circle cx="${cx}" cy="${cy}" r="27.5" fill="${theme.recess}"/><g class="${cls}"><circle cx="${cx}" cy="${cy}" r="23.5" fill="url(#btn)"/><text x="${cx}" y="${cy + 7}" text-anchor="middle" font-size="20" font-weight="700" fill="${theme.glyph}">${text}</text></g>`;
   const shoulder = `<path d="M38 104C38 62 66 42 112 36L214 22V60L48 96z" fill="${theme.shoulder}" stroke="${theme.edge}"/>`;
 
   const css = `
 text{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"DejaVu Sans Mono",monospace}
-.row{font-size:5.2px;font-weight:700;animation:row ${LOOP}s linear infinite backwards}
+.row{font-size:19px;font-weight:700;animation:row ${LOOP}s linear infinite backwards}
 .bob{animation:bob 1.6s steps(2) infinite}
 .type{animation:type ${LOOP}s steps(${message.length}) infinite}
 .next{animation:blink 1s steps(2,jump-none) infinite}
@@ -189,7 +267,8 @@ text{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"DejaVu Sans Mono",m
 @media (prefers-reduced-motion:reduce){*{animation:none!important}.type{display:none}}`;
 
   return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${W} ${H}" width="${W}" height="${H}" role="img" aria-label="Pokémon of the day: ${esc(mon.name)}, number ${mon.id}, drawn in ASCII on a handheld console">
-<style>${css}</style>
+<style>${css}
+${paletteCss(mon.art.palette)}</style>
 <defs>
 <linearGradient id="shell" x2="0" y2="1"><stop stop-color="${theme.shell[0]}"/><stop offset="1" stop-color="${theme.shell[1]}"/></linearGradient>
 <linearGradient id="btn" x2="0" y2="1"><stop stop-color="${theme.button[0]}"/><stop offset="1" stop-color="${theme.button[1]}"/></linearGradient>
@@ -200,12 +279,12 @@ text{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,"DejaVu Sans Mono",m
 </defs>
 ${shoulder}<g transform="translate(${W} 0) scale(-1 1)">${shoulder}</g>
 <path d="${body}" fill="url(#shell)" stroke="${theme.edge}" stroke-width="1.5"/>
-<path d="M212 40H634Q652 40 653 58L660 352Q660 392 624 402Q423 440 222 402Q186 392 186 352L193 58Q194 40 212 40z" fill="#15181d" stroke="#000" stroke-width="1.5"/>
+<path d="M188 38H658Q677 38 678 57L684 374Q684 412 648 421Q423 455 198 421Q162 412 162 374L168 57Q169 38 188 38z" fill="#15181d" stroke="#000" stroke-width="1.5"/>
 <rect x="${x - 3}" y="${y - 3}" width="${w + 6}" height="${h + 6}" rx="5" fill="#000"/>
-<text x="${W / 2}" y="382" text-anchor="middle" font-size="17" font-weight="700" letter-spacing="5" fill="#c9d1d9">${esc(label.toUpperCase())}</text>
+<text x="${W / 2}" y="409" text-anchor="middle" font-size="17" font-weight="700" letter-spacing="5" fill="#c9d1d9">${esc(label.toUpperCase())}</text>
 <g clip-path="url(#screen)">
 <rect x="${x}" y="${y}" width="${w}" height="${h}" fill="url(#lcd)"/>
-<ellipse cx="${x + w / 2}" cy="${y + ART_TOP + ROWS * ROW_H}" rx="120" ry="9" fill="#2a3b60" opacity=".7"/>
+<ellipse cx="${x + w / 2}" cy="${y + ART_TOP + ROWS * ROW_H}" rx="140" ry="9" fill="#2a3b60" opacity=".7"/>
 <g class="bob">
 ${artMarkup(mon.art)}
 </g>
@@ -217,14 +296,16 @@ ${chips}
 <path class="next" d="M${x + w - 26} ${boxY + 11}h9l-4.5 6z" fill="#d1383d"/>
 <rect x="${x}" y="${y}" width="${w}" height="${h}" fill="url(#scan)"/>
 </g>
+<g transform="translate(-3 21) scale(.89)">
 <path d="M92 122h36a5 5 0 0 1 5 5v31h31a5 5 0 0 1 5 5v36a5 5 0 0 1-5 5h-31v31a5 5 0 0 1-5 5H92a5 5 0 0 1-5-5v-31H56a5 5 0 0 1-5-5v-36a5 5 0 0 1 5-5h31v-31a5 5 0 0 1 5-5z" fill="${theme.recess}"/>
 <path d="M95 127h30a3 3 0 0 1 3 3v33h33a3 3 0 0 1 3 3v30a3 3 0 0 1-3 3h-33v33a3 3 0 0 1-3 3H95a3 3 0 0 1-3-3v-33H59a3 3 0 0 1-3-3v-30a3 3 0 0 1 3-3h33v-33a3 3 0 0 1 3-3z" fill="url(#btn)"/>
 <circle cx="110" cy="181" r="9" fill="${theme.recess}" opacity=".45"/>
 <path d="M110 134l6 9h-12zM110 228l6-9h-12zM63 181l9-6v12zM157 181l-9-6v12z" fill="${theme.recess}" opacity=".6"/>
-${button(708, 204, 'B', '')}${button(774, 172, 'A', 'press')}
-${pill(290, 'START')}${pill(342, 'SELECT')}
-<circle class="led" cx="742" cy="108" r="5" fill="#3fdc5a"/><text x="742" y="127" text-anchor="middle" font-size="8" font-weight="700" letter-spacing="1" fill="${theme.ink}">POWER</text>
-<path d="${[0, 1, 2, 3, 4, 5].map((i) => `M${694 + i * 2} ${302 + i * 14}l84 -18`).join('')}" stroke="${theme.recess}" stroke-width="6" stroke-linecap="round"/>
+</g>
+${button(724, 206, 'B', '')}${button(787, 172, 'A', 'press')}
+<g transform="translate(-15 0)">${pill(290, 'START')}${pill(342, 'SELECT')}</g>
+<circle class="led" cx="756" cy="108" r="5" fill="#3fdc5a"/><text x="756" y="127" text-anchor="middle" font-size="8" font-weight="700" letter-spacing="1" fill="${theme.ink}">POWER</text>
+<path d="${[0, 1, 2, 3, 4, 5].map((i) => `M${710 + i * 2} ${302 + i * 14}l84 -18`).join('')}" stroke="${theme.recess}" stroke-width="6" stroke-linecap="round"/>
 </svg>
 `;
 }
