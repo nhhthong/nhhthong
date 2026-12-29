@@ -20,7 +20,7 @@ const THEMES = {
 };
 
 // Geometry (px)
-const CELL = 12, PITCH = 16, PAD = 8, HEADROOM = 50;
+const CELL = 12, PITCH = 16, PAD = 8, HEADROOM = 74; // headroom: title + space for smoke and hopping blocks
 const WAGONS = 5, WAGON_PITCH = 44, WAGON_START = 86; // distances behind the nose
 const CABOOSE_START = WAGON_START + WAGONS * WAGON_PITCH;
 const TRAIN_LENGTH = CABOOSE_START + 38;
@@ -131,6 +131,7 @@ function render(days, theme) {
   const css = [`
 .a{animation:${n2(total)}s linear infinite}
 text{font:11px -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;fill:${theme.text}}
+.title{font-size:15px;font-weight:600;fill:${theme.train}}
 .w{animation:spin ${n2((2 * Math.PI * 5.5) / SPEED)}s linear infinite}
 .ws{animation-duration:${n2((2 * Math.PI * 3.6) / SPEED)}s}
 .s{fill:${theme.smoke};opacity:0;animation:smoke 1.5s ease-out infinite}
@@ -191,6 +192,7 @@ text{font:11px -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-
 
   const fmt = (v) => v.toLocaleString('en-US');
   const sum = days.reduce((s, d) => s + d.count, 0);
+  const title = `${fmt(sum)} contribution${sum === 1 ? '' : 's'} in the last year`;
   let running = 0;
   const counts = [0, ...passes.map((p) => (running += p.blocks.reduce((s, b) => s + b.count, 0)))];
   const labels = counts.map((c, i) => {
@@ -204,12 +206,13 @@ text{font:11px -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-
 
   css.push('@media (prefers-reduced-motion:reduce){*{animation:none!important}}');
 
-  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="A train collecting ${fmt(sum)} GitHub contributions">
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="${title}">
 <style>${css.join('\n')}</style>
 <defs>
 <rect id="c" x="${-CELL / 2}" y="${-CELL / 2}" width="${CELL}" height="${CELL}" rx="2" stroke="${theme.cellStroke}"/>
 <clipPath id="barclip"><rect x="${PAD}" y="${barY}" width="${gridWidth}" height="6" rx="3"/></clipPath>
 </defs>
+<text class="title" x="${PAD}" y="18">${title}</text>
 <g fill="${theme.levels[0]}">${ground}</g>
 ${rails}
 <g clip-path="url(#barclip)"><rect x="${PAD}" y="${barY}" width="${gridWidth}" height="6" fill="${theme.levels[0]}"/>${bar}</g>
