@@ -1,0 +1,42 @@
+name: Contribution train
+
+on:
+  schedule:
+    - cron: '23 17 * * *' # daily, 00:23 in Vietnam
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - contribution-train/**
+      - .github/workflows/contribution-train.yml
+
+permissions:
+  contents: write
+
+concurrency:
+  group: contribution-train
+
+jobs:
+  generate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Generate SVGs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node contribution-train/generate.mjs "$GITHUB_REPOSITORY_OWNER" "$RUNNER_TEMP/dist"
+
+      # The output branch always holds a single commit, so history does not grow.
+      - name: Publish to the output branch
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          cd "$RUNNER_TEMP/dist"
+          git init -q -b output
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add .
+          git commit -qm 'Update contribution train'
+          git push -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" output
