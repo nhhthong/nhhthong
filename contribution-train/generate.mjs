@@ -9,13 +9,13 @@ import { join } from 'node:path';
 const THEMES = {
   light: {
     levels: ['#ebedf0', '#9be9a8', '#40c463', '#30a14e', '#216e39'],
-    cellStroke: '#1b1f230f', text: '#59636e', rail: '#8c959f', sleeper: '#b08968',
-    smoke: '#afb8c1', beam: 0.35,
+    cellStroke: '#1b1f230f', text: '#59636e', rail: '#8c959f',
+    train: '#1f2328', hub: '#ffffff', smoke: '#8c959f',
   },
   dark: {
     levels: ['#161b22', '#0e4429', '#006d32', '#26a641', '#39d353'],
-    cellStroke: '#ffffff0d', text: '#9198a1', rail: '#768390', sleeper: '#7a5a41',
-    smoke: '#c9d1d9', beam: 0.55,
+    cellStroke: '#ffffff0d', text: '#9198a1', rail: '#6e7681',
+    train: '#f0f6fc', hub: '#0d1117', smoke: '#c9d1d9',
   },
 };
 
@@ -88,60 +88,33 @@ function schedule(days, width) {
   return { passes, total: passes.at(-1).end + OUTRO };
 }
 
-function trainMarkup() {
-  const wheel = (x, r, cls = 'w') => `<g transform="translate(${x} ${-r})"><g class="${cls}">` +
-    `<circle r="${r}" fill="#2d333b" stroke="#adbac7" stroke-width="1.1"/>` +
-    `<path d="M${-r + 1} 0H${r - 1}M0 ${-r + 1}V${r - 1}" stroke="#adbac7" stroke-width=".8"/></g></g>`;
-  const coupler = (x) => `<path d="M${x} -6h-5" stroke="#768390" stroke-width="1.6"/>`;
+// Flat, single-colour silhouette. x = 0 is the nose, y = 0 the top of the rail.
+function trainMarkup(theme) {
+  const wheel = (x, r = 3.6) => `<g transform="translate(${n2(x)} ${-r})"><g class="w${r < 5 ? ' ws' : ''}">` +
+    `<circle r="${r - 0.7}" fill="${theme.hub}" stroke="${theme.train}" stroke-width="1.4"/>` +
+    `<path d="M${-r + 1} 0H${r - 1}" stroke="${theme.train}" stroke-width="1.2"/></g></g>`;
 
-  const smoke = Array.from({ length: 6 }, (_, i) =>
-    `<circle class="s" r="3" style="animation-delay:${n2(-i * 0.25)}s"/>`).join('');
+  const smoke = Array.from({ length: 5 }, (_, i) =>
+    `<circle class="s" r="2.6" style="animation-delay:${n2(-i * 0.3)}s"/>`).join('');
 
-  const loco = `
-<path class="beam" d="M-3 -17L46 -30V-1z" fill="url(#beam)"/>
-<g transform="translate(-13.5 -31)">${smoke}</g>
-<path d="M-7 -5h6.5L2 -1h-9z" fill="#b62324"/>
-<rect x="-46" y="-8.5" width="42" height="3.5" rx="1" fill="#8e1519"/>
-<rect x="-34" y="-22" width="30" height="14" rx="3" fill="url(#boiler)"/>
-<rect x="-10.5" y="-22.6" width="7.5" height="15.2" rx="2" fill="#4b5563"/>
-<path d="M-17 -22v14M-26 -22v14" stroke="#f2c14e" stroke-width="1.3"/>
-<path d="M-15.2 -22l-1.3 -8h6l-1.3 8z" fill="#4b5563"/><rect x="-17.3" y="-31.6" width="7.6" height="2.4" rx="1" fill="#f2c14e"/>
-<path d="M-24.5 -22v-2a3 3 0 0 1 6 0v2z" fill="#f2c14e"/>
-<rect x="-48" y="-28" width="15" height="20" rx="1.5" fill="#d1383d"/>
-<rect x="-50.5" y="-30.5" width="20" height="3.4" rx="1.6" fill="#8e1519"/>
-<rect x="-44.5" y="-24.5" width="8" height="7" rx="1" fill="#ffe08a" stroke="#f2c14e"/>
-<path d="M-48 -13h15" stroke="#f2c14e"/>
-<circle cx="-3" cy="-17" r="2.3" fill="#fff3bf" stroke="#f2c14e"/>
-${wheel(-41, 5.5)}${wheel(-28, 5.5)}${wheel(-10, 3.6, 'w ws')}
-<g transform="translate(0 -5.5)"><g class="rod"><path d="M-41 0h13" stroke="#f2c14e" stroke-width="1.8" stroke-linecap="round"/></g></g>`;
+  const loco = `<g transform="translate(-11.5 -29)">${smoke}</g>
+<path d="M-30 -20H-7a4 4 0 0 1 4 4v8H-30zM-14 -28h5v9h-5zM-24 -20a3 3 0 0 1 6 0zM-6 -6h4L1 -1h-7z"/>
+<path fill-rule="evenodd" d="M-50 -29h20v3h-2v18h-16v-18h-2zM-44.5 -23v6.5h8.5v-6.5z"/>
+<path d="M-48 -8H-3v2.5H-48z"/>${wheel(-41, 5.5)}${wheel(-28, 5.5)}${wheel(-10)}`;
 
-  const tender = `${coupler(-49)}
-<path d="M-81 -20h28v13h-28z" fill="#d1383d"/><path d="M-81 -16h28" stroke="#f2c14e"/>
-<path d="M-80 -20q3 -5 7 -3q4 -4 8 -1q5 -3 10 4z" fill="#30363d" stroke="#545d68" stroke-width=".7"/>
-<rect x="-82" y="-8" width="30" height="2.6" rx="1" fill="#8e1519"/>
-${wheel(-75, 3.6, 'w ws')}${wheel(-59, 3.6, 'w ws')}`;
+  const tender = `<path d="M-81 -19h28v13h-28z"/>${wheel(-75)}${wheel(-59)}`;
 
   const wagons = Array.from({ length: WAGONS }, (_, i) => {
-    const front = -(WAGON_START + i * WAGON_PITCH), back = front - 42;
-    return `${coupler(front + 4)}
-<path d="M${back} -14.5h42l-1.5 9h-39z" fill="url(#wagon)"/>
-<rect x="${back - 0.5}" y="-15.5" width="43" height="2" rx="1" fill="#93c5fd"/>
-<path d="M${back + 10} -13.5v8M${back + 21} -13.5v8M${back + 32} -13.5v8" stroke="#1e3a5f" stroke-width="1.2"/>
-<rect x="${back + 1.5}" y="-6.6" width="39" height="2" fill="#1e3a5f"/>
-${wheel(back + 9, 3.6, 'w ws')}${wheel(back + 33, 3.6, 'w ws')}`;
+    const back = -(WAGON_START + i * WAGON_PITCH) - 42;
+    return `<path d="M${back} -15h42l-2 9h-38z"/>${wheel(back + 9)}${wheel(back + 33)}`;
   }).join('');
 
   const c = -CABOOSE_START;
-  const caboose = `${coupler(c + 4)}
-<rect x="${c - 33}" y="-21" width="32" height="14" rx="1" fill="#d1383d"/>
-<rect x="${c - 35}" y="-23" width="36" height="2.8" rx="1.4" fill="#8e1519"/>
-<rect x="${c - 23}" y="-28" width="12" height="5.5" fill="#d1383d"/><rect x="${c - 25}" y="-29.5" width="16" height="2.4" rx="1.2" fill="#8e1519"/>
-<path d="M${c - 28} -18h6v5h-6zM${c - 20} -18h6v5h-6zM${c - 12} -18h6v5h-6z" fill="#ffe08a"/>
-<path d="M${c - 33} -10h32" stroke="#f2c14e"/><rect x="${c - 35}" y="-7.6" width="36" height="2.2" fill="#8e1519"/>
-<circle class="tail" cx="${c - 34.5}" cy="-13" r="1.7" fill="#ff5a5f"/>
-${wheel(c - 26, 3.6, 'w ws')}${wheel(c - 8, 3.6, 'w ws')}`;
+  const caboose = `<path fill-rule="evenodd" d="M${c - 35} -23h36v3h-2v14h-32v-14h-2zM${c - 27} -17v5h7v-5zM${c - 14} -17v5h7v-5z"/>` +
+    `<path d="M${c - 23} -27h12v5h-12z"/>${wheel(c - 26)}${wheel(c - 8)}`;
 
-  return caboose + wagons + tender + loco;
+  const couplers = `<path d="M${c - 2} -6.5H-46" stroke="${theme.train}" stroke-width="1.4"/>`;
+  return couplers + caboose + wagons + tender + loco;
 }
 
 function render(days, theme) {
@@ -160,14 +133,9 @@ function render(days, theme) {
 text{font:11px -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-serif;fill:${theme.text}}
 .w{animation:spin ${n2((2 * Math.PI * 5.5) / SPEED)}s linear infinite}
 .ws{animation-duration:${n2((2 * Math.PI * 3.6) / SPEED)}s}
-.rod{animation:rod ${n2((2 * Math.PI * 5.5) / SPEED)}s linear infinite}
 .s{fill:${theme.smoke};opacity:0;animation:smoke 1.5s ease-out infinite}
-.tail{animation:blink 1s steps(1) infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
-@keyframes rod{${[0, 1, 2, 3, 4, 5, 6, 7, 8].map((i) =>
-    `${i * 12.5}%{${at(3 * Math.cos((i * Math.PI) / 4), 3 * Math.sin((i * Math.PI) / 4))}}`).join('')}}
-@keyframes smoke{0%{opacity:.85;transform:scale(.6)}100%{opacity:0;transform:translate(-62px,-15px) scale(2.3)}}
-@keyframes blink{50%{opacity:.25}}`];
+@keyframes smoke{0%{opacity:.85;transform:scale(.6)}100%{opacity:0;transform:translate(-62px,-15px) scale(2.3)}}`];
 
   // Train: one group that is moved, off-screen, from row to row.
   const pose = (x, p) => `{${at(x, p.railY, ` scaleX(${p.dir})`)}}`;
@@ -181,8 +149,7 @@ text{font:11px -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-
   const rails = passes.map((p, i) => {
     css.push(`#r${i}{animation-name:r${i}}@keyframes r${i}{0%,${pct(p.start - 0.5)}{opacity:0}` +
       `${pct(p.start)},${pct(p.end - 0.3)}{opacity:1}${pct(p.end + 0.2)},100%{opacity:0}}`);
-    return `<g id="r${i}" class="a" opacity="0"><path d="M4 ${p.railY + 1.6}H${width}" stroke="${theme.sleeper}" stroke-width="2" stroke-dasharray="4 6"/>` +
-      `<path d="M0 ${p.railY + 0.4}H${width}" stroke="${theme.rail}" stroke-width="1"/></g>`;
+    return `<g id="r${i}" class="a" opacity="0"><path d="M0 ${p.railY + 0.4}H${width}" stroke="${theme.rail}" stroke-width="1"/></g>`;
   }).join('');
 
   // Blocks: wait, hop, drop into the wagon, ride away, respawn before the loop.
@@ -241,9 +208,6 @@ text{font:11px -apple-system,BlinkMacSystemFont,"Segoe UI",Helvetica,Arial,sans-
 <style>${css.join('\n')}</style>
 <defs>
 <rect id="c" x="${-CELL / 2}" y="${-CELL / 2}" width="${CELL}" height="${CELL}" rx="2" stroke="${theme.cellStroke}"/>
-<linearGradient id="boiler" x2="0" y2="1"><stop stop-color="#7fb0e6"/><stop offset=".35" stop-color="#3b78bd"/><stop offset="1" stop-color="#234a7a"/></linearGradient>
-<linearGradient id="wagon" x2="0" y2="1"><stop stop-color="#4b83c4"/><stop offset="1" stop-color="#2b5588"/></linearGradient>
-<linearGradient id="beam"><stop stop-color="#ffe08a" stop-opacity="${theme.beam}"/><stop offset="1" stop-color="#ffe08a" stop-opacity="0"/></linearGradient>
 <clipPath id="barclip"><rect x="${PAD}" y="${barY}" width="${gridWidth}" height="6" rx="3"/></clipPath>
 </defs>
 <g fill="${theme.levels[0]}">${ground}</g>
@@ -251,7 +215,7 @@ ${rails}
 <g clip-path="url(#barclip)"><rect x="${PAD}" y="${barY}" width="${gridWidth}" height="6" fill="${theme.levels[0]}"/>${bar}</g>
 ${labels}
 ${blocks}
-<g id="train" class="a" transform="translate(${-OFFSCREEN} 0)">${trainMarkup()}</g>
+<g id="train" class="a" fill="${theme.train}" transform="translate(${-OFFSCREEN} 0)">${trainMarkup(theme)}</g>
 </svg>
 `;
 }
